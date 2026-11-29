@@ -1,7 +1,9 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useDB, currentUser, CASE_TYPES } from '@/lib/store';
+import { useAuth, CASE_TYPES } from '@/lib/store';
+import { supabase } from '@/lib/supabase';
 
 const FEATURES = [
   { icon: '👤', title: 'حسابان منفصلان', text: 'حساب للطالب وحساب لدكتور الامتياز، لكل منهما شاشات خاصة به.' },
@@ -37,11 +39,26 @@ const DOCTOR_STEPS = [
 ];
 
 export default function HomePage() {
-  const [db, , ready] = useDB();
-  const user = currentUser(db);
-  const treated = db.cases.filter((c) => c.status === 'treated').length;
-  const doctors = db.users.filter((u) => u.role === 'doctor' && u.verified).length;
-  const openCases = db.cases.filter((c) => c.status === 'open').length;
+  const { user, ready } = useAuth();
+  const [stats, setStats] = useState({ treated: 0, doctors: 0, openCases: 0 });
+
+  // الإحصائيات من Supabase — القراءة للمستخدمين المسجلين فقط (RLS).
+  // الزائر من غير دخول بيشوف صفر — المنصة بتبدأ فاضية، ودي أرقام حقيقية.
+  useEffect(() => {
+    if (!ready || !user) return;
+    (async () => {
+      const [t, d, o] = await Promise.all([
+        supabase.from('cases').select('*', { count: 'exact', head: true }).eq('status', 'treated'),
+        supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('role', 'doctor').eq('verified', true),
+        supabase.from('cases').select('*', { count: 'exact', head: true }).eq('status', 'open'),
+      ]);
+      setStats({ treated: t.count ?? 0, doctors: d.count ?? 0, openCases: o.count ?? 0 });
+    })();
+  }, [ready, user]);
+
+  const treated = stats.treated;
+  const doctors = stats.doctors;
+  const openCases = stats.openCases;
 
   return (
     <div className="min-h-screen bg-white">

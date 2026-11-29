@@ -1,12 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { supabase } from '@/lib/supabase';
 import {
-  useDB, currentUser, CASE_TYPES, doctorProfile, doctorNeedsType, userById, caseById,
-  canCancel, fmtDate, uid,
-  type CaseType, type Appointment,
+  useAuth, CASE_TYPES, doctorNeedsType,
+  canCancel, fmtDate,
+  mapCase, mapSlot, mapAppointment, mapMessage, mapRating, mapDoctorProfile,
+  fetchProfilesByIds, signOutUser,
+  type Appointment, type DentalCase, type Slot, type ChatMessage,
+  type Rating, type User, type DoctorProfile,
 } from '@/lib/store';
 
 type Tab = 'reqs' | 'cases' | 'slots' | 'appts';
@@ -21,7 +25,7 @@ const STATUS_LABEL: Record<string, { text: string; cls: string }> = {
 
 export default function DoctorPage() {
   const router = useRouter();
-  const [db, update, ready] = useDB();
+  const { user: me, ready } = useAuth();
   const [tab, setTab] = useState<Tab>('reqs');
   const [chatApptId, setChatApptId] = useState<string>('');
   const [chatText, setChatText] = useState('');
@@ -31,115 +35,178 @@ export default function DoctorPage() {
   const [proposalCaseId, setProposalCaseId] = useState<string>('');
   const [msg, setMsg] = useState('');
 
-  const me = currentUser(db);
+  const [loading, setLoading] = useState(true);
+  const [profile, setProfile] = useState<DoctorProfile | null>(null);
+  const [mySlots, setMySlots] = useState<Slot[]>([]);
+  const [myAppts, setMyAppts] = useState<Appointment[]>([]);
+  const [matchingCases, setMatchingCases] = useState<DentalCase[]>([]);
+  const [studentsById, setStudentsById] = useState<Record<string, User>>({});
+  const [casesById, setCasesById] = useState<Record<string, DentalCase>>({});
+  const [ratingsByAppt, setRatingsByAppt] = useState<Record<string, Rating>>({});
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+
+  const loadAll = useCallback(async () => {
+    if (!me) return;
+    const [dpRes, slotsRes, apptsRes, casesRes, ratingsRes] = await Promise.all([
+      supabase.from('doctor_profiles').select('*').eq('user_id', me.id).single(),
+      supabase.from('slots').select('*').eq('doctor_id', me.id).order('date', { ascending: true }).order('time', { ascending: true }),
+      supabase.from('appointments').select('*').eq('doctor_id', me.id).order('date', { ascending: true }).order('time', { ascending: true }),
+      supabase.from('cases').select('*').eq('status', 'open').order('created_at', { ascending: false }),
+      supabase.from('ratings').select('*').eq('doctor_id', me.id),
+    ]);
+    const prof = dpRes.data ? mapDoctorProfile(dpRes.data) : null;
+    setProfile(prof);
+    setMySlots((slotsRes.data ?? []).map(mapSlot));
+    const appts = (apptsRes.data ?? []).map(mapAppointment);
+    setMyAppts(appts);
+    const openCases = (casesRes.data ?? []).map(mapCase);
+    setMatchingCases(prof ? openCases.filter((c) => doctorNeedsType(prof, c.type)) : []);
+    const rMap: Record<string, Rating> = {};
+    (ratingsRes.data ?? []).forEach((r) => { rMap[r.appointment_id] = mapRating(r); });
+    setRatingsByAppt(rMap);
+    const studentIds = [...new Set(appts.map((a) => a.studentId))];
+    if (studentIds.length > 0) {
+      const students = await fetchProfilesByIds(studentIds);
+      const sMap: Record<string, User> = {};
+      students.forEach((u) => { sMap[u.id] = u; });
+      setStudentsById(sMap);
+    } else {
+      setStudentsById({});
+    }
+    const caseIds = [...new Set(appts.map((a) => a.caseId))];
+    if (caseIds.length > 0) {
+      const { data: caseRows } = await supabase.from('cases').select('*').in('id', caseIds);
+      const cMap: Record<string, DentalCase> = {};
+      (caseRows ?? []).forEach((r) => { cMap[r.id] = mapCase(r); });
+      setCasesById(cMap);
+    } else {
+      setCasesById({});
+    }
+    setLoading(false);
+  }, [me]);
+
+  useEffect(() => {
+    if (ready && me) void loadAll();
+  }, [ready, me, loadAll]);
+
+  const loadMessages = useCallback(async (apptId: string) => {
+    const { data } = await supabase.from('messages').select('*').eq('appointment_id', apptId).order('created_at', { ascending: true });
+    setChatMessages((data ?? []).map(mapMessage));
+  }, []);
+
+  useEffect(() => {
+    if (!chatApptId) {
+      setChatMessages([]);
+      return;
+    }
+    void loadMessages(chatApptId);
+    const t = setInterval(() => void loadMessages(chatApptId), 5000);
+    return () => clearInterval(t);
+  }, [chatApptId, loadMessages]);
+
   if (ready && (!me || me.role !== 'doctor')) {
     router.replace('/login?role=doctor');
     return null;
   }
-  if (!ready || !me) {
+  if (!ready || !me || loading) {
     return <div className="min-h-screen bg-slate-50 flex items-center justify-center font-black text-slate-400">جارٍ التحميل…</div>;
   }
 
-  const profile = doctorProfile(db, me.id);
-  const mySlots = db.slots.filter((s) => s.doctorId === me.id).sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
   const freeSlots = mySlots.filter((s) => s.status === 'free');
-  const myAppts = db.appointments
-    .filter((a) => a.doctorId === me.id)
-    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
-  // الحالات المطابقة: مفتوحة ومن الأنواع اللي لسه ناقصاني بس
-  const matchingCases = profile
-    ? db.cases.filter((c) => c.status === 'open' && doctorNeedsType(profile, c.type))
-    : [];
   const chatAppt = myAppts.find((a) => a.id === chatApptId);
-  const chatMessages = chatAppt ? db.messages.filter((m) => m.appointmentId === chatAppt.id) : [];
   const totalDone = profile ? CASE_TYPES.reduce((n, t) => n + profile.requirements[t].done, 0) : 0;
   const totalReq = profile ? CASE_TYPES.reduce((n, t) => n + profile.requirements[t].required, 0) : 0;
 
-  const addSlot = () => {
+  const addSlot = async () => {
     if (!slotDate) { setMsg('اختار تاريخ المعاد.'); return; }
     const today = new Date().toISOString().slice(0, 10);
     if (slotDate < today) { setMsg('التاريخ لازم يكون النهاردة أو بعدها.'); return; }
     if (mySlots.some((s) => s.date === slotDate && s.time === slotTime)) { setMsg('عندك معاد فاضي في نفس اليوم والساعة دي already.'); return; }
-    update((d) => {
-      d.slots.push({ id: uid(), doctorId: me.id, date: slotDate, time: slotTime, clinic: slotClinic, status: 'free' });
-      return d;
+    const { error } = await supabase.from('slots').insert({
+      doctor_id: me.id,
+      date: slotDate,
+      time: slotTime,
+      clinic: slotClinic,
+      status: 'free',
     });
+    if (error) { setMsg('حصلت مشكلة أثناء إضافة المعاد — حاول تاني.'); return; }
     setSlotDate('');
     setMsg(`✅ معاد فاضي اتضاف: ${fmtDate(slotDate)} الساعة ${slotTime} — الطلاب يقدروا يحجزوه.`);
+    await loadAll();
   };
 
-  const sendProposal = (caseId: string, slotId: string) => {
-    const c = db.cases.find((x) => x.id === caseId);
-    const slot = db.slots.find((x) => x.id === slotId);
+  const sendProposal = async (caseId: string, slotId: string) => {
+    const c = matchingCases.find((x) => x.id === caseId);
+    const slot = mySlots.find((x) => x.id === slotId);
     if (!c || !slot || slot.status !== 'free') { setMsg('المعاد ده مش متاح.'); return; }
-    update((d) => {
-      d.appointments.push({
-        id: uid(), doctorId: me.id, studentId: c.studentId, caseId: c.id,
-        date: slot.date, time: slot.time, clinic: slot.clinic,
-        status: 'pending', proposedBy: 'doctor', createdAt: new Date().toISOString(),
-      });
-      return d;
+    const { error } = await supabase.from('appointments').insert({
+      doctor_id: me.id,
+      student_id: c.studentId,
+      case_id: c.id,
+      date: slot.date,
+      time: slot.time,
+      clinic: slot.clinic,
+      status: 'pending',
+      proposed_by: 'doctor',
     });
+    if (error) { setMsg('حصلت مشكلة أثناء إرسال المعاد — حاول تاني.'); return; }
     setProposalCaseId('');
     setMsg(`✅ بعت المعاد للطالب ${c.studentName} — مستني قبوله. لو قبل، المعاد بيتأكد وبيتحجز.`);
+    await loadAll();
   };
 
-  const markTreated = (a: Appointment) => {
-    update((d) => {
-      const ap = d.appointments.find((x) => x.id === a.id);
-      if (!ap) return d;
-      ap.status = 'completed';
-      const cc = d.cases.find((x) => x.id === a.caseId);
-      if (cc) cc.status = 'treated';
-      const p = d.doctorProfiles.find((x) => x.userId === me.id);
-      if (p && cc) {
-        const r = p.requirements[cc.type];
-        if (r.done < r.required) r.done += 1;
+  const markTreated = async (a: Appointment) => {
+    const c = casesById[a.caseId];
+    const { error } = await supabase.from('appointments').update({ status: 'completed' }).eq('id', a.id);
+    if (error) { setMsg('حصلت مشكلة — حاول تاني.'); return; }
+    if (c) await supabase.from('cases').update({ status: 'treated' }).eq('id', a.caseId);
+    if (profile && c) {
+      const reqs = { ...profile.requirements };
+      const r = reqs[c.type];
+      if (r && r.done < r.required) {
+        reqs[c.type] = { ...r, done: r.done + 1 };
+        await supabase.from('doctor_profiles').update({ requirements: reqs }).eq('user_id', me.id);
       }
-      return d;
-    });
+    }
     setMsg('✅ تم تسجيل العلاج — عدد حالاتك المنجزة اتحدث تلقائيًا، والطالب يقدر يقيّمك دلوقتي.');
+    await loadAll();
   };
 
-  const markNoShow = (a: Appointment) => {
-    update((d) => {
-      const ap = d.appointments.find((x) => x.id === a.id);
-      if (ap) ap.status = 'no-show';
-      return d;
-    });
+  const markNoShow = async (a: Appointment) => {
+    await supabase.from('appointments').update({ status: 'no-show' }).eq('id', a.id);
     setMsg('تم تسجيل غياب الطالب — ده بيقلل نسبة التزامه على المنصة.');
+    await loadAll();
   };
 
-  const cancelAppt = (a: Appointment) => {
+  const cancelAppt = async (a: Appointment) => {
     if (!canCancel(a)) {
       setMsg('⚠️ الإلغاء مسموح حتى 24 ساعة قبل الموعد فقط.');
       return;
     }
-    update((d) => {
-      const ap = d.appointments.find((x) => x.id === a.id);
-      if (!ap) return d;
-      ap.status = 'cancelled';
-      const s = d.slots.find((x) => x.doctorId === me.id && x.date === a.date && x.time === a.time && x.status === 'booked');
-      if (s) s.status = 'free';
-      const cc = d.cases.find((x) => x.id === a.caseId);
-      if (cc && cc.status === 'booked') cc.status = 'open';
-      return d;
-    });
+    await supabase.from('appointments').update({ status: 'cancelled' }).eq('id', a.id);
+    await supabase.from('slots').update({ status: 'free' })
+      .eq('doctor_id', me.id).eq('date', a.date).eq('time', a.time).eq('status', 'booked');
+    await supabase.from('cases').update({ status: 'open' }).eq('id', a.caseId).eq('status', 'booked');
     setMsg('✅ المعاد اتلغى ورجع متاح فورًا لطالب تاني.');
+    await loadAll();
   };
 
-  const sendChat = () => {
+  const sendChat = async () => {
     if (!chatAppt || !chatText.trim()) return;
     const text = chatText.trim();
-    update((d) => {
-      d.messages.push({ id: uid(), appointmentId: chatAppt.id, senderId: me.id, senderName: me.name, text, createdAt: new Date().toISOString() });
-      return d;
+    const { error } = await supabase.from('messages').insert({
+      appointment_id: chatAppt.id,
+      sender_id: me.id,
+      sender_name: me.name,
+      text,
     });
+    if (error) { setMsg('حصلت مشكلة أثناء إرسال الرسالة — حاول تاني.'); return; }
     setChatText('');
+    await loadMessages(chatAppt.id);
   };
 
-  const logout = () => {
-    update((d) => ({ ...d, sessionId: null }));
+  const logout = async () => {
+    await signOutUser();
     router.push('/');
   };
 
@@ -339,12 +406,11 @@ export default function DoctorPage() {
             <h2 className="font-black text-lg text-navy px-1">مواعيدي ({myAppts.length})</h2>
             {myAppts.length === 0 && <p className="rounded-3xl bg-white border border-slate-100 p-6 text-sm font-bold text-slate-400">لسه مفيش مواعيد — ضيف مواعيد فاضية أو ابعت موعد لحالة مطابقة.</p>}
             {myAppts.map((a) => {
-              const st = userById(db, a.studentId);
-              const c = caseById(db, a.caseId);
+              const st = studentsById[a.studentId];
+              const c = casesById[a.caseId];
               const stLabel = STATUS_LABEL[a.status];
               const isChatOpen = chatApptId === a.id;
-              const chatMessages = db.messages.filter((m) => m.appointmentId === a.id);
-              const rating = db.ratings.find((r) => r.appointmentId === a.id);
+              const rating = ratingsByAppt[a.id];
               return (
                 <article key={a.id} className="rounded-3xl bg-white border border-slate-100 shadow-sm p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">

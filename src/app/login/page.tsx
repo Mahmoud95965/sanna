@@ -3,7 +3,7 @@
 import { useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useDB, currentUser, type Role } from '@/lib/store';
+import { useAuth, signUpAccount, signInAccount, signOutUser, type Role } from '@/lib/store';
 
 const FACULTIES = [
   'كلية طب الأسنان',
@@ -21,7 +21,7 @@ const FACULTIES = [
 function LoginInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [db, update, ready] = useDB();
+  const { user: me, ready } = useAuth();
   const [role, setRole] = useState<Role>((searchParams.get('role') as Role) || 'student');
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
@@ -30,24 +30,33 @@ function LoginInner() {
   const [faculty, setFaculty] = useState('كلية الهندسة');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const me = currentUser(db);
   if (ready && me) {
     router.replace(me.role === 'student' ? '/student' : '/doctor');
     return null;
   }
 
-  const doLogin = () => {
-    const u = db.users.find((x) => x.email.trim().toLowerCase() === email.trim().toLowerCase() && x.role === role);
-    if (!u || u.password !== password) {
+  const doLogin = async () => {
+    if (busy) return;
+    setError('');
+    setBusy(true);
+    const res = await signInAccount(email.trim(), password);
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.message);
+      return;
+    }
+    if (res.user.role !== role) {
+      await signOutUser();
       setError('الإيميل أو كلمة السر غلط.');
       return;
     }
-    update((d) => ({ ...d, sessionId: u.id }));
-    router.push(u.role === 'student' ? '/student' : '/doctor');
+    router.push(res.user.role === 'student' ? '/student' : '/doctor');
   };
 
-  const doSignup = () => {
+  const doSignup = async () => {
+    if (busy) return;
     if (name.trim().length < 3) {
       setError('اكتب اسمك الكامل.');
       return;
@@ -60,45 +69,20 @@ function LoginInner() {
       setError('كلمة السر لازم تكون 6 حروف على الأقل.');
       return;
     }
-    if (db.users.some((x) => x.email.trim().toLowerCase() === email.trim().toLowerCase())) {
-      setError('الإيميل ده مسجل قبل كده — سجّل دخول بيه.');
+    setError('');
+    setBusy(true);
+    const res = await signUpAccount({
+      email: email.trim(),
+      password,
+      name: name.trim(),
+      faculty,
+      role,
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.message);
       return;
     }
-    const id = `u-${Date.now().toString(36)}`;
-    update((d) => {
-      const next = { ...d };
-      next.users = [
-        ...d.users,
-        {
-          id,
-          name: name.trim(),
-          role,
-          faculty,
-          email: email.trim(),
-          password,
-          verified: role === 'student', // الدكتور بيتوثق بعد مراجعة الكارنيه
-        },
-      ];
-      if (role === 'doctor') {
-        next.doctorProfiles = [
-          ...d.doctorProfiles,
-          {
-            userId: id,
-            requirements: {
-              'حشو': { done: 0, required: 10 },
-              'علاج عصب': { done: 0, required: 5 },
-              'خلع': { done: 0, required: 5 },
-              'تنظيف': { done: 0, required: 8 },
-              'تركيبات': { done: 0, required: 4 },
-            },
-            ratingAvg: 0,
-            ratingCount: 0,
-          },
-        ];
-      }
-      next.sessionId = id;
-      return next;
-    });
     if (role === 'doctor') {
       setNotice('حسابك اتعمل، بس لسه قيد المراجعة — هيتفعّل بعد ما الكلية تراجع كارنيه الامتياز. لحد ما يتفعّل مش هتظهر في المطابقة.');
     }
@@ -184,9 +168,10 @@ function LoginInner() {
               <button
                 type="button"
                 onClick={mode === 'login' ? doLogin : doSignup}
-                className="w-full rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-black py-3 shadow-lg shadow-teal-600/20"
+                disabled={busy}
+                className="w-full rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-black py-3 shadow-lg shadow-teal-600/20 disabled:opacity-60"
               >
-                {mode === 'login' ? 'دخول' : 'إنشاء الحساب'}
+                {busy ? 'جارٍ…' : mode === 'login' ? 'دخول' : 'إنشاء الحساب'}
               </button>
             </div>
 
