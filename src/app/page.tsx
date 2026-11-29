@@ -39,7 +39,7 @@ const DOCTOR_STEPS = [
 export default function HomePage() {
   const [db, , ready] = useDB();
   const user = currentUser(db);
-  const treated = db.cases.filter((c) => c.status === 'treated').length + 1;
+  const treated = db.cases.filter((c) => c.status === 'treated').length;
   const doctors = db.users.filter((u) => u.role === 'doctor' && u.verified).length;
   const openCases = db.cases.filter((c) => c.status === 'open').length;
 

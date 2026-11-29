@@ -3,7 +3,7 @@
 import { useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useDB, currentUser, DEMO_PASSWORD, type Role } from '@/lib/store';
+import { useDB, currentUser, type Role } from '@/lib/store';
 
 const FACULTIES = [
   'كلية طب الأسنان',
@@ -37,18 +37,10 @@ function LoginInner() {
     return null;
   }
 
-  const demoAccounts = db.users.filter((u) => u.role === role);
-
-  const fillDemo = (uEmail: string) => {
-    setEmail(uEmail);
-    setPassword(DEMO_PASSWORD);
-    setError('');
-  };
-
   const doLogin = () => {
     const u = db.users.find((x) => x.email.trim().toLowerCase() === email.trim().toLowerCase() && x.role === role);
     if (!u || u.password !== password) {
-      setError('الإيميل أو كلمة السر غلط — جرّب حساب تجريبي من اللي تحت.');
+      setError('الإيميل أو كلمة السر غلط.');
       return;
     }
     update((d) => ({ ...d, sessionId: u.id }));
@@ -205,30 +197,6 @@ function LoginInner() {
             )}
           </div>
 
-          {/* حسابات تجريبية */}
-          <div className="mt-4 rounded-3xl bg-white border border-slate-100 shadow-sm p-5">
-            <p className="font-black text-sm text-navy">حسابات تجريبية جاهزة — دوس على واحد عشان تملى البيانات</p>
-            <p className="text-[11px] font-bold text-slate-400 mt-0.5">كلمة السر لكل الحسابات التجريبية: <span dir="ltr" className="text-slate-600">123456</span></p>
-            <ul className="mt-3 space-y-2">
-              {demoAccounts.map((u) => (
-                <li key={u.id}>
-                  <button
-                    type="button"
-                    onClick={() => fillDemo(u.email)}
-                    className="w-full text-right rounded-2xl border border-slate-100 hover:border-teal-300 hover:bg-teal-50/50 px-3.5 py-2.5 flex items-center justify-between gap-2"
-                  >
-                    <span>
-                      <span className="block text-sm font-black text-navy">
-                        {u.name} {!u.verified && <span className="text-[10px] text-amber-600 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">قيد المراجعة</span>}
-                      </span>
-                      <span className="block text-[11px] font-bold text-slate-400">{u.faculty} • <span dir="ltr">{u.email}</span></span>
-                    </span>
-                    <span className="text-teal-600 text-xs font-black shrink-0">املأ البيانات ←</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
         </div>
       </main>
     </div>
