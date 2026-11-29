@@ -75,7 +75,8 @@ function LoginInner() {
       email: email.trim(),
       password,
       name: name.trim(),
-      faculty,
+      // الدكتور دايمًا من كلية طب الأسنان — مفيش اختيار كلية للدكاترة.
+      faculty: role === 'doctor' ? 'كلية طب الأسنان' : faculty,
       role,
     });
     setBusy(false);
@@ -147,14 +148,23 @@ function LoginInner() {
                     <label className="text-xs font-black text-slate-600">الاسم الكامل</label>
                     <input value={name} onChange={(e) => setName(e.target.value)} placeholder="اكتب اسمك الكامل" className="mt-1 w-full rounded-2xl border border-slate-200 px-4 py-2.5 text-sm font-bold" />
                   </div>
-                  <div>
-                    <label className="text-xs font-black text-slate-600">الكلية</label>
-                    <select value={faculty} onChange={(e) => setFaculty(e.target.value)} className="mt-1 w-full rounded-2xl border border-slate-200 px-4 py-2.5 text-sm font-bold bg-white">
-                      {FACULTIES.map((f) => (
-                        <option key={f} value={f}>{f}</option>
-                      ))}
-                    </select>
-                  </div>
+                  {role === 'doctor' ? (
+                    <div>
+                      <label className="text-xs font-black text-slate-600">الكلية</label>
+                      <div className="mt-1 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-bold text-slate-700">
+                        كلية طب الأسنان
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="text-xs font-black text-slate-600">الكلية</label>
+                      <select value={faculty} onChange={(e) => setFaculty(e.target.value)} className="mt-1 w-full rounded-2xl border border-slate-200 px-4 py-2.5 text-sm font-bold bg-white">
+                        {FACULTIES.map((f) => (
+                          <option key={f} value={f}>{f}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </>
               )}
               <div>
