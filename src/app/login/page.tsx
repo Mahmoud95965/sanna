@@ -161,7 +161,7 @@ function LoginInner() {
                 <>
                   <div>
                     <label className="text-xs font-black text-slate-600">الاسم الكامل</label>
-                    <input value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: أحمد محمد علي" className="mt-1 w-full rounded-2xl border border-slate-200 px-4 py-2.5 text-sm font-bold" />
+                    <input value={name} onChange={(e) => setName(e.target.value)} placeholder="اكتب اسمك الكامل" className="mt-1 w-full rounded-2xl border border-slate-200 px-4 py-2.5 text-sm font-bold" />
                   </div>
                   <div>
                     <label className="text-xs font-black text-slate-600">الكلية</label>
